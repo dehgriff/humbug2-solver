@@ -1308,15 +1308,19 @@ func goldBeetleBlockedMove(p Puzzle, start Pos, dir Direction, occupied map[Pos]
 		if hasWall(p, cur, dir) {
 			struck = append(struck, cur)
 		}
+		// A high-to-low step (or a trampoline) changes into landing mode
+		// before an occupant on that square is considered. The occupant is
+		// therefore bounced on, not treated as a blocking ground obstacle.
+		// Let the normal movement path destroy the wall on this walking
+		// boundary and then perform the landing/bounce.
+		if p.Terrain[cur.R][cur.C] == High && p.Terrain[next.R][next.C] == Low || p.Trampolines[next.R][next.C] {
+			return nil, start, false
+		}
 		if other, blocked := occupied[next]; blocked {
 			if bugs[other].Kind == Caterpillar && !bugs[other].Egg {
 				return nil, start, false
 			}
 			return struck, cur, len(struck) > 0
-		}
-		// Landing mode begins here, so no later walking boundary is attempted.
-		if p.Terrain[cur.R][cur.C] == High && p.Terrain[next.R][next.C] == Low || p.Trampolines[next.R][next.C] {
-			return nil, start, false
 		}
 		cur = next
 	}

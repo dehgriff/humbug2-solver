@@ -1249,6 +1249,34 @@ func TestGoldBeetleDoesNotDestroyWallDuringBounce(t *testing.T) {
 	}
 }
 
+func TestGoldBeetleDestroysWallThenBouncesWhenDroppingOntoBug(t *testing.T) {
+	p := Puzzle{}
+	p.Terrain[3][2] = High
+	p.Terrain[3][3] = Low
+	p.Terrain[3][4] = Low
+	// The first wall is crossed while walking off the high platform. The
+	// second is crossed only after landing on the Grasshopper and must remain.
+	p.Walls[3][2] |= 1 << Right
+	p.Walls[3][3] |= 1 << Left
+	p.Walls[3][3] |= 1 << Right
+	p.Walls[3][4] |= 1 << Left
+	s := State{
+		Bugs:  []Bug{{Kind: GoldBeetle, Pos: Pos{3, 2}}, {Kind: Grasshopper, Pos: Pos{3, 3}}},
+		Walls: p.Walls,
+	}
+
+	next, move, ok := applyMove(p, s, 0, Right)
+	if !ok || move.To != (Pos{3, 4}) {
+		t.Fatalf("Gold Beetle should destroy the wall, land on the Grasshopper, and bounce: ok=%v move=%+v", ok, move)
+	}
+	if hasWall(Puzzle{Walls: next.Walls}, Pos{3, 2}, Right) {
+		t.Fatal("wall crossed during the walking high-to-low step was not destroyed")
+	}
+	if !hasWall(Puzzle{Walls: next.Walls}, Pos{3, 3}, Right) {
+		t.Fatal("wall crossed during the resulting bounce was incorrectly destroyed")
+	}
+}
+
 func TestGoldBeetleDestroysWallWhenBugBlocksDestination(t *testing.T) {
 	for _, obstacle := range []BugType{Snail, Puck} {
 		t.Run(obstacle.String(), func(t *testing.T) {

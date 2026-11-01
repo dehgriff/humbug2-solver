@@ -156,7 +156,10 @@ and an intermediate star. A direct push cannot carry one through a wall, and a
 pushed Gold Beetle never destroys walls. One exception to wall destruction is
 a wall between the Gold Beetle's low platform and an adjacent high platform:
 the wall belongs to the inaccessible high platform, so bumping into that height
-does not destroy it. The `d`/`D`
+does not destroy it. Conversely, when it walks through a wall while dropping
+from high to low, it destroys that wall and enters landing mode. A bug on the
+lower square is bounced on rather than treated as a ground obstacle; walls
+crossed during that subsequent bounce remain intact. The `d`/`D`
 notation uses the final letter of “gold”.
 Flies (`y`/`Y`, using the final letter of “fly”) travel until the first platform
 in the chosen direction and enter landing mode there. They ignore intervening
