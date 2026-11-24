@@ -584,6 +584,9 @@ func moveScorpionsInOrder(p Puzzle, s *State) (bool, []uint8, []string) {
 	order := make([]uint8, 0, len(remaining))
 	var notes []string
 	for len(remaining) > 0 {
+		// Stars can be consumed during this automatic phase. Ranking must use
+		// the current board, not only the puzzle's initial star layout.
+		p.Stars = s.Stars
 		id, found := nextScorpion(p, s.Bugs, remaining)
 		if !found {
 			break
@@ -649,8 +652,9 @@ func nextScorpion(p Puzzle, bugs []Bug, remaining map[uint8]bool) (uint8, bool) 
 // scorpion prefers its nearest target on a completely clear route; only when it
 // has no clear route may its distance pass through other scorpions. Equal
 // distances prefer the scorpion whose shortest route requires less accumulated
-// turning, followed by board position (lower on the board, then farther left).
-// Stable IDs are the final fallback.
+// turning, then a direct line, then an unconsumed star under the scorpion,
+// followed by board position (lower on the board, then farther left). Stable
+// IDs are the final fallback.
 func scorpionTurnOrder(p Puzzle, bugs []Bug) []byte {
 	type candidate struct {
 		id       byte
@@ -658,6 +662,7 @@ func scorpionTurnOrder(p Puzzle, bugs []Bug) []byte {
 		clear    bool
 		turns    int
 		direct   bool
+		onStar   bool
 		pos      Pos
 	}
 	candidates := make([]candidate, 0)
@@ -675,7 +680,7 @@ func scorpionTurnOrder(p Puzzle, bugs []Bug) []byte {
 			turns = routeTurns
 			direct = scorpionHasDirectLine(p, bugs, index, target)
 		}
-		candidates = append(candidates, candidate{id: bug.ID, distance: distance, clear: clear, turns: turns, direct: direct, pos: bug.Pos})
+		candidates = append(candidates, candidate{id: bug.ID, distance: distance, clear: clear, turns: turns, direct: direct, onStar: p.Stars[bug.Pos.R][bug.Pos.C] > 0, pos: bug.Pos})
 	}
 	sort.Slice(candidates, func(i, j int) bool {
 		if candidates[i].clear != candidates[j].clear {
@@ -689,6 +694,9 @@ func scorpionTurnOrder(p Puzzle, bugs []Bug) []byte {
 		}
 		if candidates[i].direct != candidates[j].direct {
 			return candidates[i].direct
+		}
+		if candidates[i].onStar != candidates[j].onStar {
+			return candidates[i].onStar
 		}
 		if candidates[i].pos.R != candidates[j].pos.R {
 			return candidates[i].pos.R > candidates[j].pos.R

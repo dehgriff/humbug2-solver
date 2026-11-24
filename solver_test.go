@@ -300,6 +300,67 @@ func TestScorpionTurnAdvantageOutranksBoardPosition(t *testing.T) {
 	}
 }
 
+func TestS136ScorpionOnStarMovesFirstAfterMoveFive(t *testing.T) {
+	data, err := os.ReadFile("puzzles/s136.puzzle")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := puzzle(t, string(data))
+	state := initialState(p)
+	steps := []struct {
+		kind BugType
+		from Pos
+		dir  Direction
+	}{
+		{Butterfly, Pos{5, 2}, Up},
+		{Beetle, Pos{3, 2}, Up},
+		{Beetle, Pos{2, 2}, Down},
+		{Beetle, Pos{3, 2}, Right},
+		{Snail, Pos{6, 4}, Left},
+	}
+	for move, step := range steps {
+		index := bugAt(state.Bugs, step.from)
+		if index < 0 || state.Bugs[index].Kind != step.kind {
+			t.Fatalf("move %d: no %s at %+v", move+1, step.kind, step.from)
+		}
+		outcome := applyMoveDetailed(p, state, index, step.dir)
+		if outcome.status != moveApplied {
+			t.Fatalf("move %d: %s", move+1, outcome.reason)
+		}
+		state = outcome.state
+		if move == 4 && (len(outcome.scorpionOrder) == 0 || outcome.scorpionOrder[0] != 2) {
+			t.Fatalf("move 5 scorpion order = %v, want scorpion 3 first", outcome.scorpionOrder)
+		}
+	}
+	want := map[uint8]Pos{0: {4, 1}, 1: {4, 2}, 2: {3, 2}}
+	for _, bug := range state.Bugs {
+		if bug.Kind == Scorpion {
+			if bug.Pos != want[bug.ID] {
+				t.Fatalf("scorpion %d at %+v, want %+v", bug.ID+1, bug.Pos, want[bug.ID])
+			}
+		}
+	}
+}
+
+func TestScorpionOrderUsesRemainingStars(t *testing.T) {
+	var p Puzzle
+	for r := 0; r < 5; r++ {
+		for c := 0; c < 5; c++ {
+			p.Terrain[r][c] = Low
+		}
+	}
+	p.Stars[1][2] = 1 // This star has already been consumed in the state.
+	state := State{Bugs: []Bug{
+		{Kind: Scorpion, ID: 0, Pos: Pos{2, 1}, Direction: Right},
+		{Kind: Scorpion, ID: 1, Pos: Pos{1, 2}, Direction: Right},
+		{Kind: Snail, Pos: Pos{3, 2}},
+	}}
+	_, order, _ := moveScorpionsInOrder(p, &state)
+	if len(order) != 2 || order[0] != 0 {
+		t.Fatalf("scorpion order = %v; consumed star must not give scorpion 2 priority", order)
+	}
+}
+
 func TestScorpionOrderIsRecalculatedAfterEachTurn(t *testing.T) {
 	var p Puzzle
 	for r := 0; r < BoardSize; r++ {

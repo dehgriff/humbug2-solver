@@ -296,7 +296,8 @@ For equal distances, the scorpion whose shortest route requires the least
 accumulated turning acts first. This includes the initial turn from its current
 facing and every bend in the route; a reversal counts as two 90-degree turns.
 If still tied, a scorpion whose selected target lies directly ahead along a
-straight, unobstructed path wins. After that, the scorpion with the higher row
+straight, unobstructed path wins. Next, a scorpion standing on an unconsumed
+star acts before one that is not. After that, the scorpion with the higher row
 number wins; on the same row, the lower column number wins. Stable numbering is
 retained only as a final fallback, and each scorpion acts at most once during
 the automatic phase. An
