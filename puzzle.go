@@ -124,6 +124,16 @@ type Puzzle struct {
 	HasAnalysis bool
 	Solution    []string
 	HasSolution bool
+	Deadlines   []Deadline
+	profile     *SearchProfile
+}
+
+// Deadline identifies an object by its starting position and stable constraint ID.
+type Deadline struct {
+	Kind string
+	Move int
+	Pos  Pos
+	ID   uint8
 }
 
 // ParsePuzzle reads a deliberately small, human-editable format.  Blank lines
@@ -219,7 +229,7 @@ func ParsePuzzle(r io.Reader) (Puzzle, error) {
 			continue
 		}
 		fields := strings.Fields(line)
-		if len(fields) > 0 && (strings.EqualFold(fields[0], "wall") || strings.EqualFold(fields[0], "egg") || strings.EqualFold(fields[0], "onemove") || strings.EqualFold(fields[0], "nolow") || strings.EqualFold(fields[0], "nohigh")) {
+		if len(fields) > 0 && (strings.EqualFold(fields[0], "wall") || strings.EqualFold(fields[0], "egg") || strings.EqualFold(fields[0], "onemove") || strings.EqualFold(fields[0], "nolow") || strings.EqualFold(fields[0], "nohigh") || strings.HasSuffix(strings.ToLower(fields[0]), "-by")) {
 			inDirectives = true
 		}
 		if !inDirectives && len(rows) < BoardSize {
@@ -317,6 +327,44 @@ func ParsePuzzle(r io.Reader) (Puzzle, error) {
 	nextConstraintID := uint8(1)
 	for _, line := range directiveLines {
 		fields := strings.Fields(line.text)
+		if len(fields) == 4 {
+			kind := strings.ToLower(fields[0])
+			if kind == "scorpion-off-by" || kind == "hatch-by" || kind == "score-by" {
+				move, errMove := strconv.Atoi(fields[1])
+				r, errR := strconv.Atoi(fields[2])
+				c, errC := strconv.Atoi(fields[3])
+				if errMove != nil || move < 0 || move > p.MaxMoves || errR != nil || errC != nil || r < 1 || r > BoardSize || c < 1 || c > BoardSize {
+					return p, fmt.Errorf("line %d: invalid %s deadline or position", line.number, kind)
+				}
+				pos := Pos{r - 1, c - 1}
+				found := false
+				for i := range p.Bugs {
+					bug := &p.Bugs[i]
+					if bug.Pos != pos {
+						continue
+					}
+					if kind == "scorpion-off-by" && (bug.Kind != Scorpion || bug.Egg) || kind == "hatch-by" && !bug.Egg || kind == "score-by" && (bug.Kind == Scorpion || bug.Kind == Puck) {
+						return p, fmt.Errorf("line %d: %s applies to the wrong object", line.number, kind)
+					}
+					if bug.ConstraintID == 0 {
+						bug.ConstraintID = nextConstraintID
+						nextConstraintID++
+					}
+					for _, d := range p.Deadlines {
+						if d.Kind == kind && d.ID == bug.ConstraintID {
+							return p, fmt.Errorf("line %d: duplicate %s constraint", line.number, kind)
+						}
+					}
+					p.Deadlines = append(p.Deadlines, Deadline{kind, move, pos, bug.ConstraintID})
+					found = true
+					break
+				}
+				if !found {
+					return p, fmt.Errorf("line %d: %s position does not contain an object", line.number, kind)
+				}
+				continue
+			}
+		}
 		constraint := ""
 		if len(fields) == 3 {
 			switch strings.ToLower(fields[0]) {

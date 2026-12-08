@@ -546,6 +546,9 @@ constraints:
 onemove 1 3
 nolow 4 6
 nohigh 3 4
+scorpion-off-by 8 5 4
+hatch-by 6 3 2
+score-by 12 4 7
 ```
 
 The coordinate is one-based. Other bugs may move first, and the marked bug may
@@ -558,6 +561,26 @@ the marked bug finishes one of its own moves on a low or high platform,
 respectively. A bug that reaches a star and disappears has not finished on the
 platform, so that move is allowed. Constraint types may be combined on the same
 bug, and their coordinates always refer to the starting board.
+
+The deadline directives use `NAME MOVE ROW COLUMN`, with an inclusive move
+number. `scorpion-off-by` requires that scorpion to have left the board,
+`hatch-by` requires an initially egged bug to have hatched, and `score-by`
+requires a goal bug to have reached a star and disappeared. The coordinates
+identify the object on the starting board and follow it if pushed. Put `eggs:`
+before `constraints:` when using `hatch-by`. These directives prune search
+branches; they do not change the game's movement rules.
+
+Use `-profile` when solving to print attempted and legal moves, duplicate,
+heuristic and deadline prunes, successor cache hits and misses, and cumulative
+time spent simulating moves, finding scorpion routes, computing heuristics and
+building state keys. Scorpion route time is included in move time.
+
+The A* move cache now uses an approximate memory budget rather than a fixed
+number of states. It defaults to 512 MiB and retains generated moves across
+successive bounds. Set `-cache-mb N` to change the budget, or `-cache-mb 0` to
+disable the cache. `-profile` shows the estimated cache size, entries, hits,
+misses, and entries skipped when the budget is full. The budget is an estimate
+of cache allocations, not a hard limit on total process memory.
 
 ### Interactive play
 

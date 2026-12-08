@@ -204,6 +204,7 @@ func writePuzzleDirectives(out *strings.Builder, p Puzzle) {
 	for _, bug := range p.Bugs {
 		constraints = constraints || bug.OneMove || bug.NoLow || bug.NoHigh
 	}
+	constraints = constraints || len(p.Deadlines) > 0
 	if constraints {
 		out.WriteString("constraints:\n")
 		for _, bug := range p.Bugs {
@@ -216,6 +217,9 @@ func writePuzzleDirectives(out *strings.Builder, p Puzzle) {
 			if bug.NoHigh {
 				fmt.Fprintf(out, "nohigh %d %d\n", bug.Pos.R+1, bug.Pos.C+1)
 			}
+		}
+		for _, deadline := range p.Deadlines {
+			fmt.Fprintf(out, "%s %d %d %d\n", deadline.Kind, deadline.Move, deadline.Pos.R+1, deadline.Pos.C+1)
 		}
 	}
 }

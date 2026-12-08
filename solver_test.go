@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -1026,6 +1027,76 @@ func TestParseOneMoveConstraintValidatesCoordinate(t *testing.T) {
 	_, err := ParsePuzzle(strings.NewReader("max-moves 1\nboard:\nn*\nconstraints:\nonemove 1 2\n"))
 	if err == nil || !strings.Contains(err.Error(), "does not contain a bug") {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestScoreDeadline(t *testing.T) {
+	base := "max-moves 2\nboard:\nno*\nconstraints:\nscore-by %d 1 1\n"
+	for _, tc := range []struct {
+		deadline int
+		solved   bool
+	}{{1, false}, {2, true}} {
+		p := puzzle(t, fmt.Sprintf(base, tc.deadline))
+		moves, ok := Solve(p)
+		if ok != tc.solved {
+			t.Fatalf("deadline %d: solved=%v moves=%v", tc.deadline, ok, moves)
+		}
+		if tc.solved && CountSolutionsAtDepth(p, 2, false).Sign() == 0 {
+			t.Fatal("count omitted valid deadline solution")
+		}
+	}
+}
+
+func TestSuccessorCacheBudget(t *testing.T) {
+	p := puzzle(t, "max-moves 2\nboard:\nno*\n")
+	start := initialState(p)
+	for _, budget := range []int64{-1, 1 << 20} {
+		profile := &SearchProfile{}
+		p.profile = profile
+		moves, ok := solveAStar(p, start, nil, budget)
+		if !ok || len(moves) != 2 {
+			t.Fatalf("budget %d: ok=%v moves=%v", budget, ok, moves)
+		}
+		if budget < 0 && (profile.CacheEntries != 0 || profile.CacheHits != 0) {
+			t.Fatalf("disabled cache was used: %+v", profile)
+		}
+		if budget > 0 && (profile.CacheEntries == 0 || profile.CacheHits == 0) {
+			t.Fatalf("enabled cache was not reused: %+v", profile)
+		}
+	}
+}
+
+func TestHatchAndScorpionDeadlinesFollowObjects(t *testing.T) {
+	p := puzzle(t, "max-moves 3\nboard:\nqnof2\neggs:\negg 1 2\nconstraints:\nscorpion-off-by 2 1 1\nhatch-by 1 1 2\nscore-by 3 1 4\n")
+	if len(p.Deadlines) != 3 {
+		t.Fatalf("got %d deadlines", len(p.Deadlines))
+	}
+	start := initialState(p)
+	if violatesDeadlines(p, start, 0) {
+		t.Fatal("premature deadline")
+	}
+	if !violatesDeadlines(p, start, 1) {
+		t.Fatal("egg deadline not applied")
+	}
+	if !violatesDeadlines(p, start, 2) {
+		t.Fatal("scorpion deadline not applied")
+	}
+	for i := range start.Bugs {
+		if start.Bugs[i].Kind == Snail {
+			start.Bugs[i].Egg = false
+		}
+	}
+	if violatesDeadlines(p, start, 1) {
+		t.Fatal("hatched egg should satisfy deadline")
+	}
+	for i := range start.Bugs {
+		if start.Bugs[i].Kind == Scorpion {
+			start.Bugs = append(start.Bugs[:i], start.Bugs[i+1:]...)
+			break
+		}
+	}
+	if violatesDeadlines(p, start, 2) {
+		t.Fatal("departed scorpion should satisfy deadline")
 	}
 }
 

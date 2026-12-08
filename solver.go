@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unsafe"
 )
 
 type Direction byte
@@ -70,6 +71,19 @@ type SolveOptions struct {
 	// estimate potentially overstate the number of moves still required.
 	Safe     bool
 	Progress func(SearchProgress)
+	Profile  *SearchProfile
+	// CacheBytes caps the approximate memory used to retain generated moves
+	// across A* bounds. Zero selects the default; negative disables caching.
+	CacheBytes int64
+}
+
+// SearchProfile records work done by a solve. Timings are cumulative and can
+// overlap: scorpion path time is part of move simulation time.
+type SearchProfile struct {
+	Generated, Legal, DuplicatePrunes, HeuristicPrunes, DeadlinePrunes int64
+	CacheHits, CacheMisses                                             int64
+	CacheEntries, CacheBytes, CacheSkipped                             int64
+	MoveTime, ScorpionPathTime, HeuristicTime, KeyTime                 time.Duration
 }
 
 func Solve(p Puzzle) ([]Move, bool) {
@@ -86,12 +100,16 @@ func SolveWithProgress(p Puzzle, progress func(SearchProgress)) ([]Move, bool) {
 // for Beetle puzzles, preserving the shortest-solution guarantee without that
 // assumption.
 func SolveWithOptions(p Puzzle, options SolveOptions) ([]Move, bool) {
+	p.profile = options.Profile
 	start := initialState(p)
+	if violatesDeadlines(p, start, 0) {
+		return nil, false
+	}
 	if remainingBugCount(start) == 0 {
 		return nil, true
 	}
 	if !options.Safe || !hasPushingBeetle(p) {
-		return solveAStar(p, start, options.Progress)
+		return solveAStar(p, start, options.Progress, options.CacheBytes)
 	}
 	return solveBFS(p, start, options.Progress)
 }
@@ -119,7 +137,7 @@ func CountSolutionsAtDepth(p Puzzle, depth int, safe bool) *big.Int {
 	cache := make(map[string][]successor)
 	memo := make(map[solutionCountKey]*big.Int)
 	useHeuristic := !safe || !hasPushingBeetle(p)
-	return countSolutionsAtDepth(p, start, searchStateKey(start, includeWalls), depth, includeWalls, useHeuristic, cache, memo)
+	return countSolutionsAtDepth(p, start, searchStateKey(start, includeWalls), depth, depth, includeWalls, useHeuristic, cache, memo)
 }
 
 func solveBFS(p Puzzle, start State, progress func(SearchProgress)) ([]Move, bool) {
@@ -145,18 +163,46 @@ func solveBFS(p Puzzle, start State, progress func(SearchProgress)) ([]Move, boo
 					continue
 				}
 				for _, dir := range directions {
+					if p.profile != nil {
+						p.profile.Generated++
+					}
+					var started time.Time
+					if p.profile != nil {
+						started = time.Now()
+					}
 					next, move, ok := applyMove(p, cur.state, i, dir)
+					if p.profile != nil {
+						p.profile.MoveTime += time.Since(started)
+					}
 					if !ok { // includes blocked/no-op and falling branches
 						continue
 					}
 					if violatesMoveConstraints(p, cur.state.Bugs[i], next) {
 						continue
 					}
+					if p.profile != nil {
+						p.profile.Legal++
+					}
+					if violatesDeadlines(p, next, depth+1) {
+						if p.profile != nil {
+							p.profile.DeadlinePrunes++
+						}
+						continue
+					}
 					if remainingBugCount(next) == 0 {
 						return buildPath(nodes, head, move), true
 					}
+					if p.profile != nil {
+						started = time.Now()
+					}
 					key := searchStateKey(next, includeWalls)
+					if p.profile != nil {
+						p.profile.KeyTime += time.Since(started)
+					}
 					if _, exists := seen[key]; exists {
+						if p.profile != nil {
+							p.profile.DuplicatePrunes++
+						}
 						continue
 					}
 					seen[key] = struct{}{}
@@ -183,7 +229,11 @@ func solveBFS(p Puzzle, start State, progress func(SearchProgress)) ([]Move, boo
 	return nil, false
 }
 
-func solveAStar(p Puzzle, start State, progress func(SearchProgress)) ([]Move, bool) {
+func solveAStar(p Puzzle, start State, progress func(SearchProgress), cacheBytes ...int64) ([]Move, bool) {
+	budget := &successorCacheBudget{limit: defaultSuccessorCacheBytes}
+	if len(cacheBytes) > 0 && cacheBytes[0] != 0 {
+		budget.limit = cacheBytes[0]
+	}
 	includeWalls := hasGoldBeetle(p)
 	startKey := searchStateKey(start, includeWalls)
 	successorCache := make(map[string][]successor)
@@ -193,11 +243,19 @@ func solveAStar(p Puzzle, start State, progress func(SearchProgress)) ([]Move, b
 	for bound := searchLowerBound(start); bound <= p.MaxMoves; bound++ {
 		bestDepth := map[string]int{startKey: 0}
 		path := make([]Move, 0, bound)
-		rootSuccessors := cachedSuccessors(p, start, startKey, includeWalls, successorCache)
+		rootSuccessors := cachedSuccessors(p, start, startKey, includeWalls, successorCache, budget)
 		eligible := make([]successor, 0, len(rootSuccessors))
 		for _, next := range rootSuccessors {
+			if violatesDeadlines(p, next.state, 1) {
+				if p.profile != nil {
+					p.profile.DeadlinePrunes++
+				}
+				continue
+			}
 			if 1+next.h <= bound {
 				eligible = append(eligible, next)
+			} else if p.profile != nil {
+				p.profile.HeuristicPrunes++
 			}
 		}
 		estimatedStates := 0
@@ -217,7 +275,7 @@ func solveAStar(p Puzzle, start State, progress func(SearchProgress)) ([]Move, b
 			}
 			if oldDepth, exists := bestDepth[next.key]; !exists || oldDepth > 1 {
 				bestDepth[next.key] = 1
-				if idaSearch(p, next.state, next.key, 1, bound, includeWalls, bestDepth, successorCache, &path, tracker) {
+				if idaSearch(p, next.state, next.key, 1, bound, includeWalls, bestDepth, successorCache, &path, tracker, budget) {
 					tracker.finish()
 					return path, true
 				}
@@ -307,18 +365,48 @@ type successor struct {
 	key   string
 }
 
-// A successor entry retains several complete states. Keeping the cache bounded
-// avoids turning a large IDA* search into an accidental memory-bound search.
-// Earlier, shallower states enter first and are also the ones reused by the
-// greatest number of later bound iterations.
-const maxSuccessorCacheEntries = 20000
+func violatesDeadlines(p Puzzle, state State, depth int) bool {
+	for _, d := range p.Deadlines {
+		if depth < d.Move {
+			continue
+		}
+		for _, bug := range state.Bugs {
+			if bug.ConstraintID != d.ID {
+				continue
+			}
+			switch d.Kind {
+			case "scorpion-off-by", "score-by":
+				return true
+			case "hatch-by":
+				if bug.Egg {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// Earlier, shallower states enter first and are reused most across A* bounds.
+const defaultSuccessorCacheBytes int64 = 512 << 20
+
+type successorCacheBudget struct{ limit, used int64 }
+
+func successorCacheCost(stateKey string, successors []successor) int64 {
+	bytes := int64(96+len(stateKey)) + int64(cap(successors))*int64(unsafe.Sizeof(successor{}))
+	for _, next := range successors {
+		bytes += int64(len(next.key)) + int64(cap(next.state.Bugs))*int64(unsafe.Sizeof(Bug{}))
+	}
+	// Allow for map buckets, allocator rounding, and related overhead.
+	return bytes + bytes/4
+}
 
 type solutionCountKey struct {
 	stateKey  string
 	remaining int
 }
 
-func countSolutionsAtDepth(p Puzzle, state State, stateKey string, remaining int, includeWalls, useHeuristic bool, successorCache map[string][]successor, memo map[solutionCountKey]*big.Int) *big.Int {
+func countSolutionsAtDepth(p Puzzle, state State, stateKey string, remaining, totalDepth int, includeWalls, useHeuristic bool, successorCache map[string][]successor, memo map[solutionCountKey]*big.Int) *big.Int {
 	if remainingBugCount(state) == 0 {
 		if remaining == 0 {
 			return big.NewInt(1)
@@ -335,31 +423,67 @@ func countSolutionsAtDepth(p Puzzle, state State, stateKey string, remaining int
 
 	total := new(big.Int)
 	for _, next := range cachedSuccessors(p, state, stateKey, includeWalls, successorCache) {
+		if violatesDeadlines(p, next.state, totalDepth-remaining+1) {
+			continue
+		}
 		if useHeuristic && next.h > remaining-1 {
 			continue
 		}
-		total.Add(total, countSolutionsAtDepth(p, next.state, next.key, remaining-1, includeWalls, useHeuristic, successorCache, memo))
+		total.Add(total, countSolutionsAtDepth(p, next.state, next.key, remaining-1, totalDepth, includeWalls, useHeuristic, successorCache, memo))
 	}
 	memo[memoKey] = total
 	return total
 }
 
-func cachedSuccessors(p Puzzle, state State, stateKey string, includeWalls bool, cache map[string][]successor) []successor {
+func cachedSuccessors(p Puzzle, state State, stateKey string, includeWalls bool, cache map[string][]successor, budgets ...*successorCacheBudget) []successor {
 	if successors, ok := cache[stateKey]; ok {
+		if p.profile != nil {
+			p.profile.CacheHits++
+		}
 		return successors
 	}
+	if p.profile != nil {
+		p.profile.CacheMisses++
+	}
 	successors := generateSuccessors(p, state, includeWalls)
-	if len(cache) < maxSuccessorCacheEntries {
+	var budget *successorCacheBudget
+	if len(budgets) > 0 {
+		budget = budgets[0]
+	}
+	if budget == nil {
+		if len(cache) < 20000 {
+			cache[stateKey] = successors
+		}
+		return successors
+	}
+	cost := successorCacheCost(stateKey, successors)
+	if budget.limit > 0 && cost <= budget.limit-budget.used {
 		cache[stateKey] = successors
+		budget.used += cost
+		if p.profile != nil {
+			p.profile.CacheEntries++
+			p.profile.CacheBytes += cost
+		}
+	} else if p.profile != nil {
+		p.profile.CacheSkipped++
 	}
 	return successors
 }
 
-func idaSearch(p Puzzle, state State, stateKey string, depth, bound int, includeWalls bool, bestDepth map[string]int, successorCache map[string][]successor, path *[]Move, tracker *astarProgress) bool {
+func idaSearch(p Puzzle, state State, stateKey string, depth, bound int, includeWalls bool, bestDepth map[string]int, successorCache map[string][]successor, path *[]Move, tracker *astarProgress, budget *successorCacheBudget) bool {
 	tracker.visit()
-	successors := cachedSuccessors(p, state, stateKey, includeWalls, successorCache)
+	successors := cachedSuccessors(p, state, stateKey, includeWalls, successorCache, budget)
 	for _, next := range successors {
+		if violatesDeadlines(p, next.state, depth+1) {
+			if p.profile != nil {
+				p.profile.DeadlinePrunes++
+			}
+			continue
+		}
 		if depth+1+next.h > bound {
+			if p.profile != nil {
+				p.profile.HeuristicPrunes++
+			}
 			continue
 		}
 		*path = append(*path, next.move)
@@ -368,11 +492,14 @@ func idaSearch(p Puzzle, state State, stateKey string, depth, bound int, include
 		}
 		nextDepth := depth + 1
 		if oldDepth, exists := bestDepth[next.key]; exists && oldDepth <= nextDepth {
+			if p.profile != nil {
+				p.profile.DuplicatePrunes++
+			}
 			*path = (*path)[:len(*path)-1]
 			continue
 		}
 		bestDepth[next.key] = nextDepth
-		if idaSearch(p, next.state, next.key, nextDepth, bound, includeWalls, bestDepth, successorCache, path, tracker) {
+		if idaSearch(p, next.state, next.key, nextDepth, bound, includeWalls, bestDepth, successorCache, path, tracker, budget) {
 			return true
 		}
 		*path = (*path)[:len(*path)-1]
@@ -387,19 +514,45 @@ func generateSuccessors(p Puzzle, state State, includeWalls bool) []successor {
 			continue
 		}
 		for _, dir := range directions {
+			if p.profile != nil {
+				p.profile.Generated++
+			}
+			var started time.Time
+			if p.profile != nil {
+				started = time.Now()
+			}
 			next, move, ok := applyMove(p, state, i, dir)
+			if p.profile != nil {
+				p.profile.MoveTime += time.Since(started)
+			}
 			if !ok {
 				continue
 			}
 			if violatesMoveConstraints(p, state.Bugs[i], next) {
 				continue
 			}
+			if p.profile != nil {
+				p.profile.Legal++
+			}
+			if p.profile != nil {
+				started = time.Now()
+			}
 			h := searchLowerBound(next)
+			if p.profile != nil {
+				p.profile.HeuristicTime += time.Since(started)
+			}
+			if p.profile != nil {
+				started = time.Now()
+			}
+			key := searchStateKey(next, includeWalls)
+			if p.profile != nil {
+				p.profile.KeyTime += time.Since(started)
+			}
 			successors = append(successors, successor{
 				state: next,
 				move:  move,
 				h:     h,
-				key:   searchStateKey(next, includeWalls),
+				key:   key,
 			})
 		}
 	}
@@ -725,6 +878,10 @@ func scorpionTurnAmount(pointing, movement Direction) int {
 }
 
 func scorpionTargetMetrics(p Puzzle, bugs []Bug, scorpion int) (int, bool, Direction, Pos, int, bool) {
+	if p.profile != nil {
+		started := time.Now()
+		defer func() { p.profile.ScorpionPathTime += time.Since(started) }()
+	}
 	from := bugs[scorpion].Pos
 	level := p.Terrain[from.R][from.C]
 	occupied := occupancy(bugs)

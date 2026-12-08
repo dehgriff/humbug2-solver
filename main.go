@@ -19,15 +19,20 @@ func main() {
 	reportPuzzles := flag.Bool("report", false, "report stored quality and difficulty analysis for a puzzle directory")
 	reportCSV := flag.String("report-csv", "", "write the collection report rows to this CSV file")
 	safe := flag.Bool("safe", false, "use exact BFS for puzzles containing pushing beetles")
+	profileSearch := flag.Bool("profile", false, "show search work and timing counters")
+	cacheMB := flag.Int("cache-mb", 512, "approximate memory budget in MiB for cached A* moves (0 disables cache)")
 	countSolutions := flag.Bool("count-solutions", false, "count all distinct shortest solution sequences")
 	score := flag.Bool("score", false, "score the quality and difficulty of an embedded solution without solving")
 	flag.Usage = func() {
-		fmt.Fprintf(flag.CommandLine.Output(), "Usage: %s [-play | -play-soln | -score | -edit | -minimise | -diagnose] [-safe] [-count-solutions] PUZZLE\n", os.Args[0])
+		fmt.Fprintf(flag.CommandLine.Output(), "Usage: %s [-play | -play-soln | -score | -edit | -minimise | -diagnose] [-safe] [-profile] [-cache-mb N] [-count-solutions] PUZZLE\n", os.Args[0])
 		fmt.Fprintf(flag.CommandLine.Output(), "       %s -test [PUZZLE-DIRECTORY]\n", os.Args[0])
 		fmt.Fprintf(flag.CommandLine.Output(), "       %s -report [-report-csv FILE] [PUZZLE-DIRECTORY]\n", os.Args[0])
 		fmt.Fprintln(flag.CommandLine.Output(), "Find a shortest Humbug2 solution up to the puzzle's max-moves limit.")
 	}
 	flag.Parse()
+	if *cacheMB < 0 {
+		fatal(fmt.Errorf("-cache-mb must be non-negative"))
+	}
 	if *edit {
 		if flag.NArg() != 1 || *play || *playSolution || *score || *minimise || *diagnose || *testPuzzles || *reportPuzzles || *reportCSV != "" || *safe || *countSolutions {
 			flag.Usage()
@@ -123,7 +128,17 @@ func main() {
 		fmt.Printf("Analysis written to %s\n", flag.Arg(0))
 		return
 	}
-	options := SolveOptions{Safe: *safe, Progress: func(progress SearchProgress) {
+	profile := &SearchProfile{}
+	lastProfileReport := time.Now()
+	cacheBytes := int64(*cacheMB) << 20
+	if *cacheMB == 0 {
+		cacheBytes = -1
+	}
+	options := SolveOptions{Safe: *safe, CacheBytes: cacheBytes, Progress: func(progress SearchProgress) {
+		if *profileSearch && time.Since(lastProfileReport) >= 10*time.Second {
+			fmt.Printf("Profile so far: %d attempted, %d legal, %d duplicate, %d heuristic, %d deadline prunes; cache %d entries/~%d MiB, %d hits/%d misses; move time %s (scorpion paths %s)\n", profile.Generated, profile.Legal, profile.DuplicatePrunes, profile.HeuristicPrunes, profile.DeadlinePrunes, profile.CacheEntries, profile.CacheBytes>>20, profile.CacheHits, profile.CacheMisses, profile.MoveTime.Round(time.Second), profile.ScorpionPathTime.Round(time.Second))
+			lastProfileReport = time.Now()
+		}
 		switch progress.Algorithm {
 		case "astar":
 			levelTime := progress.LevelElapsed.Round(100 * time.Millisecond)
@@ -160,7 +175,14 @@ func main() {
 			fmt.Printf("Depth %d: %d state(s) (%d total)\n", progress.Depth, progress.States, progress.TotalStates)
 		}
 	}}
+	if *profileSearch {
+		options.Profile = profile
+	}
 	moves, solved := SolveWithOptions(p, options)
+	if *profileSearch {
+		fmt.Printf("Search profile: %d attempted, %d legal, %d duplicate prunes, %d heuristic prunes, %d deadline prunes; cache %d entries/~%d MiB, %d hits/%d misses, %d skipped\n", profile.Generated, profile.Legal, profile.DuplicatePrunes, profile.HeuristicPrunes, profile.DeadlinePrunes, profile.CacheEntries, profile.CacheBytes>>20, profile.CacheHits, profile.CacheMisses, profile.CacheSkipped)
+		fmt.Printf("Search time: moves %s (scorpion paths %s), heuristic %s, state keys %s\n", profile.MoveTime.Round(time.Millisecond), profile.ScorpionPathTime.Round(time.Millisecond), profile.HeuristicTime.Round(time.Millisecond), profile.KeyTime.Round(time.Millisecond))
+	}
 	if !solved {
 		fmt.Printf("No solution within %d moves.\n", p.MaxMoves)
 		return

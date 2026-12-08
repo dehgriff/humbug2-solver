@@ -33,6 +33,14 @@ type editorPuzzle struct {
 	Trampolines [BoardSize][BoardSize]bool    `json:"trampolines"`
 	Walls       [BoardSize][BoardSize]uint8   `json:"walls"`
 	Bugs        []editorBug                   `json:"bugs"`
+	Deadlines   []editorDeadline              `json:"deadlines"`
+}
+
+type editorDeadline struct {
+	Kind   string `json:"kind"`
+	Move   int    `json:"move"`
+	Row    int    `json:"row"`
+	Column int    `json:"column"`
 }
 
 func runPuzzleEditor(filename, address string) error {
@@ -60,6 +68,9 @@ func runPuzzleEditor(filename, address string) error {
 			Direction: int(bug.Direction), ID: bug.ID + 1, OneMove: bug.OneMove,
 			NoLow: bug.NoLow, NoHigh: bug.NoHigh,
 		})
+	}
+	for _, deadline := range p.Deadlines {
+		view.Deadlines = append(view.Deadlines, editorDeadline{deadline.Kind, deadline.Move, deadline.Pos.R, deadline.Pos.C})
 	}
 
 	mux := http.NewServeMux()
