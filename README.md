@@ -537,6 +537,26 @@ report has been generated.
 
 ### Search constraints
 
+To import a solved link from the real Humbug2 app, set `max-moves` to the
+solution's exact length and add a `humbug2-link` directive after the board,
+walls, eggs and constraints (before any `prefix:`, `analysis:` or `solution:`
+section):
+
+```text
+max-moves 22
+board:
+...
+humbug2-link https://humbug2.com/level/#...
+```
+
+Run `go run . -extract-link puzzles/example.puzzle`. The command tests the
+possible bit alignments and board placements, replays the decoded moves, and
+writes a complete `solution:` section only if it finds one unambiguous solved
+sequence. It does not decode or compare the board stored inside the link, so
+the puzzle board must match the app's board. If rotationally equivalent
+solutions replay on a symmetric board, the command prefers the puzzle's
+unrotated orientation. A `prefix:` can disambiguate other valid decodings.
+
 If the opening moves are known, put them after the other directives in a
 numbered `prefix:` section. The solver replays and validates them, then searches
 only continuations of that exact opening. `max-moves` counts the whole solution,

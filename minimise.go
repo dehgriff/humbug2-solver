@@ -222,6 +222,9 @@ func writePuzzleDirectives(out *strings.Builder, p Puzzle) {
 			fmt.Fprintf(out, "%s %d %d %d\n", deadline.Kind, deadline.Move, deadline.Pos.R+1, deadline.Pos.C+1)
 		}
 	}
+	if p.Humbug2Link != "" {
+		fmt.Fprintf(out, "humbug2-link %s\n", p.Humbug2Link)
+	}
 	if len(p.Prefix) > 0 {
 		out.WriteString("prefix:\n")
 		for i, move := range p.Prefix {

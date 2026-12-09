@@ -15,6 +15,7 @@ func main() {
 	diagnose := flag.Bool("diagnose", false, "explain how close an unsolved puzzle gets and likely blockers")
 	play := flag.Bool("play", false, "play the puzzle interactively instead of solving it")
 	playSolution := flag.Bool("play-soln", false, "step through the solution section in the puzzle file")
+	extractLink := flag.Bool("extract-link", false, "extract and replay the solution in humbug2-link")
 	testPuzzles := flag.Bool("test", false, "replay embedded solutions in every .puzzle file in a directory")
 	reportPuzzles := flag.Bool("report", false, "report stored quality and difficulty analysis for a puzzle directory")
 	reportCSV := flag.String("report-csv", "", "write the collection report rows to this CSV file")
@@ -25,7 +26,7 @@ func main() {
 	countSolutions := flag.Bool("count-solutions", false, "count all distinct shortest solution sequences")
 	score := flag.Bool("score", false, "score the quality and difficulty of an embedded solution without solving")
 	flag.Usage = func() {
-		fmt.Fprintf(flag.CommandLine.Output(), "Usage: %s [-play | -play-soln | -score | -edit | -minimise | -diagnose] [-safe] [-profile] [-cache-mb N] [-fail-cache-mb N] [-count-solutions] PUZZLE\n", os.Args[0])
+		fmt.Fprintf(flag.CommandLine.Output(), "Usage: %s [-play | -play-soln | -score | -extract-link | -edit | -minimise | -diagnose] [-safe] [-profile] [-cache-mb N] [-fail-cache-mb N] [-count-solutions] PUZZLE\n", os.Args[0])
 		fmt.Fprintf(flag.CommandLine.Output(), "       %s -test [PUZZLE-DIRECTORY]\n", os.Args[0])
 		fmt.Fprintf(flag.CommandLine.Output(), "       %s -report [-report-csv FILE] [PUZZLE-DIRECTORY]\n", os.Args[0])
 		fmt.Fprintln(flag.CommandLine.Output(), "Find a shortest Humbug2 solution up to the puzzle's max-moves limit.")
@@ -38,7 +39,7 @@ func main() {
 		fatal(fmt.Errorf("-fail-cache-mb must be non-negative"))
 	}
 	if *edit {
-		if flag.NArg() != 1 || *play || *playSolution || *score || *minimise || *diagnose || *testPuzzles || *reportPuzzles || *reportCSV != "" || *safe || *countSolutions {
+		if flag.NArg() != 1 || *play || *playSolution || *score || *extractLink || *minimise || *diagnose || *testPuzzles || *reportPuzzles || *reportCSV != "" || *safe || *countSolutions {
 			flag.Usage()
 			os.Exit(2)
 		}
@@ -49,7 +50,7 @@ func main() {
 	}
 	reportMode := *reportPuzzles || *reportCSV != ""
 	if *testPuzzles || reportMode {
-		if *testPuzzles && reportMode || *play || *playSolution || *score || *minimise || *diagnose || *safe || *countSolutions || flag.NArg() > 1 {
+		if *testPuzzles && reportMode || *play || *playSolution || *score || *extractLink || *minimise || *diagnose || *safe || *countSolutions || flag.NArg() > 1 {
 			flag.Usage()
 			os.Exit(2)
 		}
@@ -86,6 +87,23 @@ func main() {
 	}
 	if closeErr != nil {
 		fatal(fmt.Errorf("close puzzle: %w", closeErr))
+	}
+	if *extractLink {
+		if *play || *playSolution || *score || *minimise || *diagnose || *edit || *testPuzzles || *reportPuzzles || *safe || *countSolutions {
+			fatal(fmt.Errorf("-extract-link cannot be combined with another mode"))
+		}
+		moves, err := ExtractHumbug2Solution(p)
+		if err != nil {
+			fatal(err)
+		}
+		if err := writePuzzleSolution(flag.Arg(0), p, moves); err != nil {
+			fatal(err)
+		}
+		for i, move := range moves {
+			fmt.Printf("%d. %s\n", i+1, move)
+		}
+		fmt.Printf("Extracted %d moves; solution written to %s\n", len(moves), flag.Arg(0))
+		return
 	}
 	if *minimise {
 		if *play || *playSolution || *score || *diagnose || *safe || *countSolutions {

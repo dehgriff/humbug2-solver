@@ -125,6 +125,7 @@ type Puzzle struct {
 	Solution    []string
 	HasSolution bool
 	Prefix      []string
+	Humbug2Link string
 	Deadlines   []Deadline
 	profile     *SearchProfile
 }
@@ -255,7 +256,7 @@ func ParsePuzzle(r io.Reader) (Puzzle, error) {
 			continue
 		}
 		fields := strings.Fields(line)
-		if len(fields) > 0 && (strings.EqualFold(fields[0], "wall") || strings.EqualFold(fields[0], "egg") || strings.EqualFold(fields[0], "onemove") || strings.EqualFold(fields[0], "nolow") || strings.EqualFold(fields[0], "nohigh") || strings.HasSuffix(strings.ToLower(fields[0]), "-by")) {
+		if len(fields) > 0 && (strings.EqualFold(fields[0], "wall") || strings.EqualFold(fields[0], "egg") || strings.EqualFold(fields[0], "humbug2-link") || strings.EqualFold(fields[0], "onemove") || strings.EqualFold(fields[0], "nolow") || strings.EqualFold(fields[0], "nohigh") || strings.HasSuffix(strings.ToLower(fields[0]), "-by")) {
 			inDirectives = true
 		}
 		if !inDirectives && len(rows) < BoardSize {
@@ -353,6 +354,13 @@ func ParsePuzzle(r io.Reader) (Puzzle, error) {
 	nextConstraintID := uint8(1)
 	for _, line := range directiveLines {
 		fields := strings.Fields(line.text)
+		if len(fields) > 0 && strings.EqualFold(fields[0], "humbug2-link") {
+			if len(fields) != 2 || p.Humbug2Link != "" {
+				return p, fmt.Errorf("line %d: expected one humbug2-link URL", line.number)
+			}
+			p.Humbug2Link = fields[1]
+			continue
+		}
 		if len(fields) == 4 {
 			kind := strings.ToLower(fields[0])
 			if kind == "scorpion-off-by" || kind == "hatch-by" || kind == "score-by" {
