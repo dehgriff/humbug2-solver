@@ -34,6 +34,7 @@ type editorPuzzle struct {
 	Walls       [BoardSize][BoardSize]uint8   `json:"walls"`
 	Bugs        []editorBug                   `json:"bugs"`
 	Deadlines   []editorDeadline              `json:"deadlines"`
+	Prefix      []string                      `json:"prefix"`
 }
 
 type editorDeadline struct {
@@ -60,6 +61,7 @@ func runPuzzleEditor(filename, address string) error {
 	view := editorPuzzle{
 		Name: filename, MaxMoves: p.MaxMoves, Terrain: p.Terrain,
 		Stars: p.Stars, Trampolines: p.Trampolines, Walls: p.Walls,
+		Prefix: p.Prefix,
 	}
 	for _, bug := range p.Bugs {
 		view.Bugs = append(view.Bugs, editorBug{

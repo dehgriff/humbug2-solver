@@ -156,6 +156,35 @@ func initialState(p Puzzle) State {
 	return state
 }
 
+// replayPrefix validates and applies known opening moves. The returned moves
+// are ordinary moves from the initial board, ready to prepend to a suffix.
+func replayPrefix(p Puzzle) ([]Move, State, error) {
+	state := initialState(p)
+	moves := make([]Move, 0, len(p.Prefix))
+	if len(p.Prefix) > p.MaxMoves {
+		return nil, state, fmt.Errorf("prefix has %d moves, exceeding max-moves %d", len(p.Prefix), p.MaxMoves)
+	}
+	for i, line := range p.Prefix {
+		index, dir, err := parseStateMove(line, state)
+		if err != nil {
+			return nil, state, fmt.Errorf("prefix move %d: %w", i+1, err)
+		}
+		outcome := applyMoveDetailed(p, state, index, dir)
+		if outcome.status != moveApplied {
+			return nil, state, fmt.Errorf("prefix move %d: %s", i+1, outcome.reason)
+		}
+		if violatesMoveConstraints(p, state.Bugs[index], outcome.state) || violatesDeadlines(p, outcome.state, i+1) {
+			return nil, state, fmt.Errorf("prefix move %d violates a search constraint", i+1)
+		}
+		moves = append(moves, outcome.move)
+		state = outcome.state
+		if remainingBugCount(state) == 0 && i != len(p.Prefix)-1 {
+			return nil, state, fmt.Errorf("prefix continues after puzzle is solved at move %d", i+1)
+		}
+	}
+	return moves, state, nil
+}
+
 func orientInitialScorpions(p Puzzle, bugs []Bug) {
 	occupied := occupancy(bugs)
 	for i := range bugs {

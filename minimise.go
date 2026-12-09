@@ -222,6 +222,12 @@ func writePuzzleDirectives(out *strings.Builder, p Puzzle) {
 			fmt.Fprintf(out, "%s %d %d %d\n", deadline.Kind, deadline.Move, deadline.Pos.R+1, deadline.Pos.C+1)
 		}
 	}
+	if len(p.Prefix) > 0 {
+		out.WriteString("prefix:\n")
+		for i, move := range p.Prefix {
+			fmt.Fprintf(out, "%d %s\n", i+1, move)
+		}
+	}
 }
 
 func directionName(dir Direction) string {

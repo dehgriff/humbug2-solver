@@ -537,6 +537,22 @@ report has been generated.
 
 ### Search constraints
 
+If the opening moves are known, put them after the other directives in a
+numbered `prefix:` section. The solver replays and validates them, then searches
+only continuations of that exact opening. `max-moves` counts the whole solution,
+including the prefix. A completed solution is still written as a full numbered
+`solution:` section; the prefix remains in the file for later searches.
+
+```text
+prefix:
+1 t 2 4 d
+2 t 4 6 u
+```
+
+Use the same move syntax as a solution. Search progress shows absolute move
+counts. The result is shortest **among solutions with this prefix**; remove the
+section to search all possible openings.
+
 An optional `constraints:` section can restrict the solver's search. The
 `onemove ROW COLUMN` directive identifies a player-movable bug by its starting
 coordinate:
@@ -581,6 +597,13 @@ successive bounds. Set `-cache-mb N` to change the budget, or `-cache-mb 0` to
 disable the cache. `-profile` shows the estimated cache size, entries, hits,
 misses, and entries skipped when the budget is full. The budget is an estimate
 of cache allocations, not a hard limit on total process memory.
+
+A separate failed-state table carries proven failures from completed A* bounds
+into later bounds. It defaults to an estimated 256 MiB; `-fail-cache-mb N`
+changes that budget and `-fail-cache-mb 0` disables the table. `-profile`
+reports its proof count and pruning hits. The table does not affect `-safe`
+BFS or solution counting. It preserves the existing shortest-solution search,
+but may only provide a modest speedup on puzzles with very large search trees.
 
 ### Interactive play
 

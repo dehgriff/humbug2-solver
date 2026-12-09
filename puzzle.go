@@ -124,6 +124,7 @@ type Puzzle struct {
 	HasAnalysis bool
 	Solution    []string
 	HasSolution bool
+	Prefix      []string
 	Deadlines   []Deadline
 	profile     *SearchProfile
 }
@@ -155,6 +156,7 @@ func ParsePuzzle(r io.Reader) (Puzzle, error) {
 	inDirectives := false
 	inAnalysis := false
 	inSolution := false
+	inPrefix := false
 	for s.Scan() {
 		lineNo++
 		line := strings.TrimSpace(s.Text())
@@ -186,6 +188,25 @@ func ParsePuzzle(r io.Reader) (Puzzle, error) {
 			continue
 		}
 		section := strings.ToLower(strings.TrimSuffix(line, ":"))
+		if inPrefix && section != "analysis" && section != "solution" {
+			if comment := strings.Index(line, "#"); comment >= 0 {
+				line = strings.TrimSpace(line[:comment])
+			}
+			if line == "" {
+				continue
+			}
+			fields := strings.Fields(line)
+			if len(fields) != 3 && len(fields) != 5 {
+				return p, fmt.Errorf("line %d: expected numbered prefix move", lineNo)
+			}
+			number, err := strconv.Atoi(fields[0])
+			if err != nil || number != len(p.Prefix)+1 {
+				return p, fmt.Errorf("line %d: expected prefix move number %d", lineNo, len(p.Prefix)+1)
+			}
+			p.Prefix = append(p.Prefix, strings.Join(fields[1:], " "))
+			continue
+		}
+		inPrefix = false
 		if inAnalysis {
 			if section == "solution" {
 				p.HasSolution = true
@@ -221,6 +242,11 @@ func ParsePuzzle(r io.Reader) (Puzzle, error) {
 		if section == "solution" {
 			p.HasSolution = true
 			inSolution = true
+			inDirectives = true
+			continue
+		}
+		if section == "prefix" {
+			inPrefix = true
 			inDirectives = true
 			continue
 		}
@@ -464,6 +490,9 @@ func ParsePuzzle(r io.Reader) (Puzzle, error) {
 		p.Walls[to.R][to.C] |= 1 << oppositeWallDirection(dir)
 	}
 	if err := validateAppCompatibility(p); err != nil {
+		return p, err
+	}
+	if _, _, err := replayPrefix(p); err != nil {
 		return p, err
 	}
 	return p, nil

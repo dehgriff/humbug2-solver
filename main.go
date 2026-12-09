@@ -21,10 +21,11 @@ func main() {
 	safe := flag.Bool("safe", false, "use exact BFS for puzzles containing pushing beetles")
 	profileSearch := flag.Bool("profile", false, "show search work and timing counters")
 	cacheMB := flag.Int("cache-mb", 512, "approximate memory budget in MiB for cached A* moves (0 disables cache)")
+	failCacheMB := flag.Int("fail-cache-mb", 256, "approximate memory budget in MiB for proven failed states (0 disables table)")
 	countSolutions := flag.Bool("count-solutions", false, "count all distinct shortest solution sequences")
 	score := flag.Bool("score", false, "score the quality and difficulty of an embedded solution without solving")
 	flag.Usage = func() {
-		fmt.Fprintf(flag.CommandLine.Output(), "Usage: %s [-play | -play-soln | -score | -edit | -minimise | -diagnose] [-safe] [-profile] [-cache-mb N] [-count-solutions] PUZZLE\n", os.Args[0])
+		fmt.Fprintf(flag.CommandLine.Output(), "Usage: %s [-play | -play-soln | -score | -edit | -minimise | -diagnose] [-safe] [-profile] [-cache-mb N] [-fail-cache-mb N] [-count-solutions] PUZZLE\n", os.Args[0])
 		fmt.Fprintf(flag.CommandLine.Output(), "       %s -test [PUZZLE-DIRECTORY]\n", os.Args[0])
 		fmt.Fprintf(flag.CommandLine.Output(), "       %s -report [-report-csv FILE] [PUZZLE-DIRECTORY]\n", os.Args[0])
 		fmt.Fprintln(flag.CommandLine.Output(), "Find a shortest Humbug2 solution up to the puzzle's max-moves limit.")
@@ -32,6 +33,9 @@ func main() {
 	flag.Parse()
 	if *cacheMB < 0 {
 		fatal(fmt.Errorf("-cache-mb must be non-negative"))
+	}
+	if *failCacheMB < 0 {
+		fatal(fmt.Errorf("-fail-cache-mb must be non-negative"))
 	}
 	if *edit {
 		if flag.NArg() != 1 || *play || *playSolution || *score || *minimise || *diagnose || *testPuzzles || *reportPuzzles || *reportCSV != "" || *safe || *countSolutions {
@@ -134,9 +138,13 @@ func main() {
 	if *cacheMB == 0 {
 		cacheBytes = -1
 	}
-	options := SolveOptions{Safe: *safe, CacheBytes: cacheBytes, Progress: func(progress SearchProgress) {
+	failCacheBytes := int64(*failCacheMB) << 20
+	if *failCacheMB == 0 {
+		failCacheBytes = -1
+	}
+	options := SolveOptions{Safe: *safe, CacheBytes: cacheBytes, FailCacheBytes: failCacheBytes, Progress: func(progress SearchProgress) {
 		if *profileSearch && time.Since(lastProfileReport) >= 10*time.Second {
-			fmt.Printf("Profile so far: %d attempted, %d legal, %d duplicate, %d heuristic, %d deadline prunes; cache %d entries/~%d MiB, %d hits/%d misses; move time %s (scorpion paths %s)\n", profile.Generated, profile.Legal, profile.DuplicatePrunes, profile.HeuristicPrunes, profile.DeadlinePrunes, profile.CacheEntries, profile.CacheBytes>>20, profile.CacheHits, profile.CacheMisses, profile.MoveTime.Round(time.Second), profile.ScorpionPathTime.Round(time.Second))
+			fmt.Printf("Profile so far: %d attempted, %d legal, %d duplicate, %d heuristic, %d deadline prunes; failed-state table %d entries/~%d MiB, %d hits; move cache %d entries/~%d MiB, %d hits/%d misses; move time %s (scorpion paths %s)\n", profile.Generated, profile.Legal, profile.DuplicatePrunes, profile.HeuristicPrunes, profile.DeadlinePrunes, profile.FailEntries, profile.FailBytes>>20, profile.FailHits, profile.CacheEntries, profile.CacheBytes>>20, profile.CacheHits, profile.CacheMisses, profile.MoveTime.Round(time.Second), profile.ScorpionPathTime.Round(time.Second))
 			lastProfileReport = time.Now()
 		}
 		switch progress.Algorithm {
@@ -181,6 +189,7 @@ func main() {
 	moves, solved := SolveWithOptions(p, options)
 	if *profileSearch {
 		fmt.Printf("Search profile: %d attempted, %d legal, %d duplicate prunes, %d heuristic prunes, %d deadline prunes; cache %d entries/~%d MiB, %d hits/%d misses, %d skipped\n", profile.Generated, profile.Legal, profile.DuplicatePrunes, profile.HeuristicPrunes, profile.DeadlinePrunes, profile.CacheEntries, profile.CacheBytes>>20, profile.CacheHits, profile.CacheMisses, profile.CacheSkipped)
+		fmt.Printf("Failed-state table: %d proofs/~%d MiB, %d hits, %d skipped\n", profile.FailEntries, profile.FailBytes>>20, profile.FailHits, profile.FailSkipped)
 		fmt.Printf("Search time: moves %s (scorpion paths %s), heuristic %s, state keys %s\n", profile.MoveTime.Round(time.Millisecond), profile.ScorpionPathTime.Round(time.Millisecond), profile.HeuristicTime.Round(time.Millisecond), profile.KeyTime.Round(time.Millisecond))
 	}
 	if !solved {

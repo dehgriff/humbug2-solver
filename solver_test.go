@@ -1066,6 +1066,91 @@ func TestSuccessorCacheBudget(t *testing.T) {
 	}
 }
 
+func TestFailureTableDominance(t *testing.T) {
+	table := newFailureTable(1 << 20)
+	table.add("board", 3, 5, nil)
+	if !table.contains("board", 3, 5) || !table.contains("board", 4, 4) {
+		t.Fatal("failed proof was not reused for a weaker request")
+	}
+	if table.contains("board", 2, 5) || table.contains("board", 3, 6) {
+		t.Fatal("failed proof was reused for a stronger request")
+	}
+}
+
+func TestFailureTablePreservesSearchResult(t *testing.T) {
+	for _, input := range []string{
+		"max-moves 3\nboard:\nno*\n",
+		"max-moves 2\nboard:\nno*\nconstraints:\nscore-by 1 1 1\n",
+		"max-moves 3\nboard:\nno*\nconstraints:\nscore-by 2 1 1\n",
+		"max-moves 3\nboard:\nq.no*\nconstraints:\nscorpion-off-by 2 1 1\n",
+	} {
+		p := puzzle(t, input)
+		start := initialState(p)
+		with, withOK := solveAStar(p, start, nil, -1, 1<<20)
+		without, withoutOK := solveAStar(p, start, nil, -1, -1)
+		if withOK != withoutOK || len(with) != len(without) {
+			t.Fatalf("failure table changed result: with=%v/%v without=%v/%v", withOK, with, withoutOK, without)
+		}
+	}
+}
+
+func TestKnownPrefixSearchAndCount(t *testing.T) {
+	p := puzzle(t, "max-moves 2\nboard:\nno*\nprefix:\n1 n r\n")
+	if len(p.Prefix) != 1 {
+		t.Fatalf("parsed %d prefix moves", len(p.Prefix))
+	}
+	for _, safe := range []bool{false, true} {
+		moves, ok := SolveWithOptions(p, SolveOptions{Safe: safe})
+		if !ok || len(moves) != 2 || moves[0].From != (Pos{0, 0}) || moves[1].From != (Pos{0, 1}) {
+			t.Fatalf("safe=%v: result %v/%v", safe, ok, moves)
+		}
+	}
+	_, start, err := replayPrefix(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if suffix, ok := solveBFSFromDepth(p, start, nil, 1); !ok || len(suffix) != 1 {
+		t.Fatalf("BFS suffix: %v/%v", ok, suffix)
+	}
+	if count := CountSolutionsAtDepth(p, 2, false); count.Int64() != 1 {
+		t.Fatalf("prefix solution count = %s", count)
+	}
+}
+
+func TestKnownPrefixRejectsInvalidMove(t *testing.T) {
+	_, err := ParsePuzzle(strings.NewReader("max-moves 2\nboard:\nno*\nprefix:\n1 n l\n"))
+	if err == nil || !strings.Contains(err.Error(), "prefix move 1") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestWritingSolutionKeepsKnownPrefix(t *testing.T) {
+	content := "max-moves 2\nboard:\nno*\nprefix:\n1 n r\n"
+	path := t.TempDir() + "/prefix.puzzle"
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p := puzzle(t, content)
+	moves, ok := Solve(p)
+	if !ok {
+		t.Fatal("prefix puzzle did not solve")
+	}
+	if err := writePuzzleSolution(path, p, moves); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed := puzzle(t, string(data))
+	if len(parsed.Prefix) != 1 || len(parsed.Solution) != 2 {
+		t.Fatalf("prefix or solution lost: %s", data)
+	}
+	if _, err := readSolution(parsed); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestHatchAndScorpionDeadlinesFollowObjects(t *testing.T) {
 	p := puzzle(t, "max-moves 3\nboard:\nqnof2\neggs:\negg 1 2\nconstraints:\nscorpion-off-by 2 1 1\nhatch-by 1 1 2\nscore-by 3 1 4\n")
 	if len(p.Deadlines) != 3 {
