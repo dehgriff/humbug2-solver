@@ -57,3 +57,15 @@ func TestExtractHumbug2S146OriginalLink(t *testing.T) {
 		t.Fatalf("unexpected moves: %v", moves)
 	}
 }
+
+func TestExtractHumbug2S151Link(t *testing.T) {
+	input := "max-moves 30\nboard:\n..s\n..o\nBxoO\no11qt\nS!.x\n.!.1\n...B\nwalls:\nwall 4 1 right\neggs:\negg 4 4\negg 7 4\nhumbug2-link https://humbug2.com/level/#AgQAAVoAJQUgCwpCogTMT4ShKMSUChIsVIAkAJiAACUYr-X7eXj-YqZXSUTCfbycQ7FXylXSfTC8YylTSFHaYLA\n"
+	p := puzzle(t, input)
+	moves, err := ExtractHumbug2Solution(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(moves) != 30 || moves[24].From != (Pos{3, 0}) || moves[24].Dir != Right || moves[24].To != (Pos{3, 3}) {
+		t.Fatalf("unexpected move 25: %v", moves)
+	}
+}

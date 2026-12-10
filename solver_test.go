@@ -1124,6 +1124,20 @@ func TestKnownPrefixRejectsInvalidMove(t *testing.T) {
 	}
 }
 
+func TestPushedScorpionEggKeepsInitialFacing(t *testing.T) {
+	before := []Bug{{Kind: Scorpion, ID: 0, Pos: Pos{3, 3}, Direction: Right, Egg: true}}
+	after := []Bug{{Kind: Scorpion, ID: 0, Pos: Pos{3, 2}, Direction: Right, Egg: true}}
+	updatePushedScorpionDirections(before, after)
+	if after[0].Direction != Right {
+		t.Fatalf("pushed egg turned %v", after[0].Direction)
+	}
+	after[0].Egg = false
+	updatePushedScorpionDirections(before, after)
+	if after[0].Direction != Left {
+		t.Fatalf("hatched scorpion did not turn with push: %v", after[0].Direction)
+	}
+}
+
 func TestWritingSolutionKeepsKnownPrefix(t *testing.T) {
 	content := "max-moves 2\nboard:\nno*\nprefix:\n1 n r\n"
 	path := t.TempDir() + "/prefix.puzzle"

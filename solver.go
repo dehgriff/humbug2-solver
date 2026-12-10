@@ -800,7 +800,7 @@ func updatePushedScorpionDirections(before, after []Bug) {
 	}
 	for i := range after {
 		bug := &after[i]
-		if bug.Kind != Scorpion {
+		if bug.Kind != Scorpion || bug.Egg {
 			continue
 		}
 		old, exists := oldPositions[bug.ID]
